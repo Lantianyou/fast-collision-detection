@@ -111,7 +111,7 @@ def main():
     suite = ReferenceSuite()
     root = Path(__file__).resolve().parents[1]
     sources = ["python/fast_collision_warp.py", "python/warp_collision_base.py", "python/warp_geometry.py",
-               "cuda/bench/main.cpp", "cuda/bench/oracle.hpp", ".build/cuda/libFastCollisionCUDA.so"]
+               "cuda/bench/main.cpp", "cuda/bench/oracle.hpp", "bench/scenes.hpp", ".build/cuda/libFastCollisionCUDA.so"]
     report = {"device": wp.get_device("cuda").name, "warp": wp.__version__, "cpu_before": cpu_state(),
               "python": platform.python_version(), "measured_at": datetime.now(timezone.utc).isoformat(),
               "sha256": {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in sources},

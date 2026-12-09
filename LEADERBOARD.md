@@ -84,6 +84,8 @@ Tiers are defined by **recall target, not by algorithm name**. Any method with t
 
 *\*`Newton / Warp` (PR #68) ran `~18×` slower than `st-knn s=2` on that GPU; default `16/32` slots silently drop 95M VT / 435M EE entries.*
 
+*`Metal Hardware RT`, `BVTT Front Tracking`, and `GIPC Morton LBVH` now compile the canonical Suite v3 scenes (`bench/scenes.hpp` / `Sources/fcd-bench/SuiteScenes.swift`) instead of private Suite v2 copies. The REF numbers above were measured on Suite v2 (9 scenes) and need re-measurement on reference hardware before they are comparable to the Suite v3 tables.*
+
 ---
 
 ## See Also

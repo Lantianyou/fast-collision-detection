@@ -2,235 +2,12 @@
 // Uses native Metal 3 Hardware RT refit + bounding-box intersection_query (Wald / Sui et al. RTCD):
 //   - VT: zero-length ray at vertex p against qR-inflated face AABBs
 //   - EE: segment ray along p0->p1 against qR-inflated edge AABBs
-// Zero modifications to FastCollision core; runs the exact 9 Suite v2 trajectories on Apple Metal.
+// Zero modifications to FastCollision core; runs the canonical Suite v3 (12 scenes) trajectories from
+// Sources/fcd-bench/SuiteScenes.swift, compiled alongside this file by run_metal_rt.sh.
 
 import Foundation
 import Metal
 import simd
-
-struct Scenario {
-    let name: String
-    let restPos: [Float]
-    let faces: [UInt32]
-    let queryRadius: Float
-    let steps: Int
-    let makeFrame: (Int) -> [Float]
-}
-
-func makeTwoLayerCloth(gridN: Int, size: Float = 0.6, gap: Float = 0.0045) -> ([Float], [UInt32]) {
-    var pos = [Float](); var faces = [UInt32]()
-    let vertsPerLayer = gridN * gridN
-    pos.reserveCapacity(vertsPerLayer * 2 * 3)
-    faces.reserveCapacity((gridN - 1) * (gridN - 1) * 4 * 3)
-    for layer in 0..<2 {
-        let yBase = Float(layer) * gap
-        for j in 0..<gridN {
-            for i in 0..<gridN {
-                let u = Float(i) / Float(gridN - 1) - 0.5
-                let v = Float(j) / Float(gridN - 1) - 0.5
-                pos.append(u * size); pos.append(yBase); pos.append(v * size)
-            }
-        }
-        let vOff = UInt32(layer * vertsPerLayer)
-        for j in 0..<(gridN - 1) {
-            for i in 0..<(gridN - 1) {
-                let a = vOff + UInt32(j * gridN + i)
-                let b = a + 1, c = a + UInt32(gridN), d = c + 1
-                faces.append(contentsOf: [a, c, b, b, c, d])
-            }
-        }
-    }
-    return (pos, faces)
-}
-
-func makeSingleLayerCloth(gridN: Int, size: Float = 0.6) -> ([Float], [UInt32]) {
-    var pos = [Float](); var faces = [UInt32]()
-    pos.reserveCapacity(gridN * gridN * 3)
-    faces.reserveCapacity((gridN - 1) * (gridN - 1) * 2 * 3)
-    for j in 0..<gridN {
-        for i in 0..<gridN {
-            let u = Float(i) / Float(gridN - 1) - 0.5
-            let v = Float(j) / Float(gridN - 1) - 0.5
-            pos.append(u * size); pos.append(0); pos.append(v * size)
-        }
-    }
-    for j in 0..<(gridN - 1) {
-        for i in 0..<(gridN - 1) {
-            let a = UInt32(j * gridN + i)
-            let b = a + 1, c = a + UInt32(gridN), d = c + 1
-            faces.append(contentsOf: [a, c, b, b, c, d])
-        }
-    }
-    return (pos, faces)
-}
-
-func makeScenarios() -> [Scenario] {
-    let dt: Float = 1.0 / 300.0
-    var out = [Scenario]()
-
-    let (r8, f8) = makeTwoLayerCloth(gridN: 64, size: 0.6, gap: 0.0045)
-    out.append(Scenario(name: "8K Two-Layer Shear", restPos: r8, faces: f8, queryRadius: 0.0075, steps: 30) { step in
-        var p = r8; let t = Float(step) * dt; let n = 64 * 64
-        for layer in 0..<2 {
-            let sign: Float = layer == 0 ? 1.0 : -1.0
-            for idx in 0..<n {
-                let v = layer * n + idx; let x = r8[v*3], z = r8[v*3+2]
-                p[v*3+0] = x + sign * 0.15 * t
-                p[v*3+1] = r8[v*3+1] + 0.0032 * sin(12.0 * x + 18.0 * t * sign) * cos(10.0 * z)
-                p[v*3+2] = z + sign * 0.08 * sin(6.0 * t)
-            }
-        }
-        return p
-    })
-
-    out.append(Scenario(name: "8K Folding Impact", restPos: r8, faces: f8, queryRadius: 0.0075, steps: 30) { step in
-        var p = r8; let t = Float(step) * dt; let n = 64 * 64
-        let drop = max(0.0, 0.016 - 0.35 * t)
-        for idx in 0..<n {
-            let v = n + idx; let x = r8[v*3], z = r8[v*3+2]
-            p[v*3+1] = r8[v*3+1] + drop + 0.0022 * sin(14.0 * x + 22.0 * t) * cos(10.0 * z)
-        }
-        return p
-    })
-
-    let (rFold, fFold) = makeSingleLayerCloth(gridN: 90, size: 0.6)
-    out.append(Scenario(name: "8K Single-Layer Fold", restPos: rFold, faces: fFold, queryRadius: 0.0075, steps: 30) { step in
-        var p = rFold; let t = Float(step) * dt; let vCnt = 90 * 90
-        let bendR: Float = 0.0022; let slide: Float = 0.06 * sin(10.0 * t)
-        for v in 0..<vCnt {
-            let x = rFold[v*3], z = rFold[v*3+2]
-            if x < -bendR { p[v*3+0] = -x - bendR; p[v*3+1] = 0.0 }
-            else if x <= bendR {
-                let ang = ((x + bendR) / (2.0 * bendR)) * Float.pi
-                p[v*3+0] = -sin(ang) * bendR; p[v*3+1] = (1.0 - cos(ang)) * bendR
-            } else {
-                p[v*3+0] = (x - bendR) + slide
-                p[v*3+1] = 2.0 * bendR + 0.0018 * sin(14.0 * x + 16.0 * t) * cos(10.0 * z)
-            }
-            p[v*3+2] = z
-        }
-        return p
-    })
-
-    let (rRotBase, fRot) = makeTwoLayerCloth(gridN: 64, size: 0.42, gap: 0.0032)
-    let cosA: Float = 0.70710678, sinA: Float = 0.70710678
-    let cosB: Float = 0.86602540, sinB: Float = 0.5
-    func rotPoint(_ x: Float, _ y: Float, _ z: Float) -> (Float, Float, Float) {
-        let x1 = x * cosA - y * sinA, y1 = x * sinA + y * cosA
-        return (x1, y1 * cosB - z * sinB, y1 * sinB + z * cosB)
-    }
-    var rRot = rRotBase
-    for v in 0..<(rRotBase.count / 3) {
-        let (rx, ry, rz) = rotPoint(rRotBase[v*3], rRotBase[v*3+1], rRotBase[v*3+2])
-        rRot[v*3] = rx; rRot[v*3+1] = ry; rRot[v*3+2] = rz
-    }
-    out.append(Scenario(name: "8K Rotated Crossing", restPos: rRot, faces: fRot, queryRadius: 0.0050, steps: 30) { step in
-        var p = rRot; let t = Float(step) * dt; let n = 64 * 64
-        for layer in 0..<2 {
-            let sign: Float = layer == 0 ? 1.0 : -1.0
-            for idx in 0..<n {
-                let v = layer * n + idx
-                let bx = rRotBase[v*3], by = rRotBase[v*3+1], bz = rRotBase[v*3+2]
-                let (rx, ry, rz) = rotPoint(bx + sign * 0.24 * t,
-                                            by + 0.0022 * sin(18.0 * bx + 26.0 * t * sign) * cos(14.0 * bz),
-                                            bz - sign * 0.16 * t)
-                p[v*3] = rx; p[v*3+1] = ry; p[v*3+2] = rz
-            }
-        }
-        return p
-    })
-
-    let (r32, f32) = makeTwoLayerCloth(gridN: 128, size: 0.6, gap: 0.0045)
-    out.append(Scenario(name: "32K Two-Layer Shear", restPos: r32, faces: f32, queryRadius: 0.0075, steps: 25) { step in
-        var p = r32; let t = Float(step) * dt; let n = 128 * 128
-        for layer in 0..<2 {
-            let sign: Float = layer == 0 ? 1.0 : -1.0
-            for idx in 0..<n {
-                let v = layer * n + idx; let x = r32[v*3], z = r32[v*3+2]
-                p[v*3+0] = x + sign * 0.15 * t
-                p[v*3+1] = r32[v*3+1] + 0.0032 * sin(12.0 * x + 18.0 * t * sign) * cos(10.0 * z)
-                p[v*3+2] = z + sign * 0.08 * sin(6.0 * t)
-            }
-        }
-        return p
-    })
-
-    let (rFold32, fFold32) = makeSingleLayerCloth(gridN: 180, size: 0.6)
-    out.append(Scenario(name: "32K Single-Layer Fold", restPos: rFold32, faces: fFold32, queryRadius: 0.0075, steps: 25) { step in
-        var p = rFold32; let t = Float(step) * dt; let vCnt = 180 * 180
-        let bendR: Float = 0.0022; let slide: Float = 0.06 * sin(10.0 * t)
-        for v in 0..<vCnt {
-            let x = rFold32[v*3], z = rFold32[v*3+2]
-            if x < -bendR { p[v*3+0] = -x - bendR; p[v*3+1] = 0.0 }
-            else if x <= bendR {
-                let ang = ((x + bendR) / (2.0 * bendR)) * Float.pi
-                p[v*3+0] = -sin(ang) * bendR; p[v*3+1] = (1.0 - cos(ang)) * bendR
-            } else {
-                p[v*3+0] = (x - bendR) + slide
-                p[v*3+1] = 2.0 * bendR + 0.0018 * sin(14.0 * x + 16.0 * t) * cos(10.0 * z)
-            }
-            p[v*3+2] = z
-        }
-        return p
-    })
-
-    out.append(Scenario(name: "8K Tight Twist", restPos: rFold, faces: fFold, queryRadius: 0.0075, steps: 30) { step in
-        var p = rFold; let t = Float(step) * dt; let vCnt = 90 * 90
-        let twistRate: Float = 14.0 * t
-        for v in 0..<vCnt {
-            let x = rFold[v*3], z = rFold[v*3+2]
-            let u = (x + 0.3) / 0.15
-            let pleat = min(3, max(0, Int(floor(u))))
-            let frac = u - Float(pleat)
-            let localX = ((pleat & 1) == 0 ? (frac - 0.5) : (0.5 - frac)) * 0.14
-            let localY = (Float(pleat) - 1.5) * 0.0038 + 0.0012 * sin(20.0 * z + 15.0 * t)
-            let ang = twistRate * (z / 0.3)
-            let c = cos(ang), s = sin(ang)
-            let pinch: Float = 1.0 - 0.18 * (1.0 - (z / 0.3) * (z / 0.3)) * min(1.0, t * 10.0)
-            p[v*3+0] = (c * localX - s * localY) * pinch
-            p[v*3+1] = (s * localX + c * localY) * pinch
-            p[v*3+2] = z
-        }
-        return p
-    })
-
-    out.append(Scenario(name: "8K Fast Flick", restPos: r8, faces: f8, queryRadius: 0.0075, steps: 30) { step in
-        var p = r8; let t = Float(step) * dt; let n = 64 * 64
-        for layer in 0..<2 {
-            let sign: Float = layer == 0 ? 1.0 : -1.0
-            for idx in 0..<n {
-                let v = layer * n + idx; let x = r8[v*3], z = r8[v*3+2]
-                p[v*3+0] = x + sign * 1.2 * t
-                p[v*3+1] = r8[v*3+1] + 0.0030 * sin(16.0 * x + 65.0 * t * sign) * cos(12.0 * z)
-                p[v*3+2] = z + sign * 0.45 * sin(28.0 * t)
-            }
-        }
-        return p
-    })
-
-    let (rCoarse, fCoarse) = makeTwoLayerCloth(gridN: 24, size: 0.6, gap: 0.0035)
-    out.append(Scenario(name: "Coarse X-Crossing", restPos: rCoarse, faces: fCoarse, queryRadius: 0.0075, steps: 30) { step in
-        var p = rCoarse; let t = Float(step) * dt; let n = 24 * 24
-        let c45: Float = 0.70710678, s45: Float = 0.70710678
-        for layer in 0..<2 {
-            for idx in 0..<n {
-                let v = layer * n + idx; let x = rCoarse[v*3], z = rCoarse[v*3+2]
-                if layer == 0 {
-                    p[v*3+0] = x + 0.18 * t
-                    p[v*3+1] = rCoarse[v*3+1] + 0.0016 * sin(10.0 * x + 16.0 * t)
-                    p[v*3+2] = z
-                } else {
-                    let rx = c45 * x - s45 * z, rz = s45 * x + c45 * z
-                    p[v*3+0] = rx - 0.18 * t
-                    p[v*3+1] = rCoarse[v*3+1] + 0.0016 * cos(10.0 * rz - 16.0 * t)
-                    p[v*3+2] = rz
-                }
-            }
-        }
-        return p
-    })
-    return out
-}
 
 func extractEdges(_ faces: [UInt32]) -> [UInt32] {
     var seen = Set<UInt64>()
@@ -518,14 +295,16 @@ struct MetalRtBaseline {
         let psoVt = try device.makeComputePipelineState(function: lib.makeFunction(name: "rt_query_vt")!)
         let psoEe = try device.makeComputePipelineState(function: lib.makeFunction(name: "rt_query_ee")!)
 
+        let scenarios = makeScenarios()
+
         print("# Apple Metal Hardware RT BVH Reference Baseline (`\(device.name)`)")
-        print("Method: Native `MTLAccelerationStructure` refit + `intersection_query<>` | Suite v2 (9 scenes)\n")
+        print("Method: Native `MTLAccelerationStructure` refit + `intersection_query<>` | Suite v3 (\(scenarios.count) scenes)\n")
         print("| Scene | V / F / E | Refit ms | Query ms | Total ms/step | Emitted VT / EE |")
         print("|---|---:|---:|---:|---:|---:|")
 
         var sumRefit = 0.0, sumQuery = 0.0, sumTotal = 0.0
 
-        for sc in makeScenarios() {
+        for sc in scenarios {
             let vCount = sc.restPos.count / 3
             let fCount = sc.faces.count / 3
             let edges = extractEdges(sc.faces)
@@ -671,7 +450,7 @@ struct MetalRtBaseline {
                          (sc.name as NSString).utf8String!, vCount, fCount, eCount,
                          medR[1], medQ[1], medT[1], lastVt, lastEe))
         }
-        print(String(format: "\n**Sum GPU ms (9 scenes):** Refit = `%.3f ms`, Query = `%.3f ms`, **Total = `%.3f ms`**",
-                     sumRefit, sumQuery, sumTotal))
+        print(String(format: "\n**Sum GPU ms (%d scenes):** Refit = `%.3f ms`, Query = `%.3f ms`, **Total = `%.3f ms`**",
+                     scenarios.count, sumRefit, sumQuery, sumTotal))
     }
 }

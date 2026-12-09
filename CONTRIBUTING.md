@@ -38,6 +38,7 @@ Paste the Markdown output of `bash scripts/score.sh` (before & after on your mac
 ## Rules of the Road
 - **Focus PRs on the active hillclimb targets (`st-knn`, `bvh8`, and `meshlet-knn`):** Reference baselines (`grid-hash`, `Newton/Warp`, and external academic runners in `baselines/` / `python/bench_*`) are kept as close to upstream "as-is" as possible for fair paper comparisons — please do not submit micro-optimization PRs for reference baselines.
 - **Do not edit `Sources/fcd-bench/Oracle.swift` or `cuda/bench/oracle.hpp`** unless fixing a documented oracle bug (in a separate bugfix PR).
+- **Benchmark scenes have exactly two homes:** `bench/scenes.hpp` (C++: CUDA harness, GIPC baseline, and — through `cuda/bench/warp_oracle.cpp` — `python/bench_warp.py`) and its Metal mirror `Sources/fcd-bench/SuiteScenes.swift` (fcd-bench plus the Metal reference baselines). Never paste scene generators into a harness or a baseline; include/compile the shared source instead, and keep the two mirrors 1:1 when a scene changes.
 - **Keep Metal and CUDA in parity:** Algorithmic changes to `st-knn` or `bvh8` should update both backends (`Sources/FastCollision/Resources/*.metal` and `cuda/src/*.cu`) in the same PR so the two backends stay 1:1.
 - **Keep algorithms general:** No scene-specific heuristics or hardcoded mesh dimensions.
 - **Zero illegal pairs:** `Invalid` must be `0` on every scenario, and `Bloat` must stay bounded (`<= 2.5x`).
@@ -54,3 +55,4 @@ Paste the Markdown output of `bash scripts/score.sh` (before & after on your mac
   - `python/fast_collision_warp.py` — Pure stock NVIDIA Warp ST-kNN backend
   - `Sources/FastCollision/FastCollisionEngine.swift` & `cuda/src/fast_collision_engine.cu` — dispatch & scheduling
   - `Sources/FastCollision/CollisionMesh.swift` & `core/src/collision_mesh.cpp` — topology tables & tree ordering
+  - `bench/scenes.hpp` & `Sources/fcd-bench/SuiteScenes.swift` — canonical Suite v3 benchmark scenes shared by every harness and baseline

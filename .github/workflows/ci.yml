@@ -20,6 +20,20 @@ jobs:
       - name: Run SwiftPM tests (OracleTests + FastCollisionTests)
         run: swift test
 
+      - name: Check shared benchmark scene header compiles cleanly
+        run: clang++ -fsyntax-only -std=c++17 -Wall -Wextra -Werror -x c++ bench/scenes.hpp
+
+      - name: Guard against duplicated benchmark scene code
+        run: |
+          DUPLICATES=$(grep -rnE '^(inline |static )?(std::vector<Scenario>|func) (makeScenarios|makeTwoLayerCloth|makeSingleLayerCloth)\(' \
+            --include='*.swift' --include='*.cpp' --include='*.cu' --include='*.hpp' . \
+            | grep -vE '^\./(bench/scenes\.hpp|Sources/fcd-bench/SuiteScenes\.swift):' || true)
+          if [ -n "$DUPLICATES" ]; then
+            echo "::error::Benchmark scenes must come from bench/scenes.hpp (C++) / Sources/fcd-bench/SuiteScenes.swift (Swift)."
+            echo "$DUPLICATES"
+            exit 1
+          fi
+
       - name: Check C headers compile cleanly
         run: |
           clang -fsyntax-only -std=c99 -Wall -Wextra -Werror include/fast_collision.h

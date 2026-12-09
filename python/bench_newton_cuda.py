@@ -29,7 +29,8 @@ from newton._src.geometry.tri_mesh_collision import TriMeshCollisionDetector
 
 
 # =========================================================================
-# Exact 9 Suite v2 Procedural Trajectories (matching Sources/fcd-bench/main.swift)
+# Exact 9 Suite v2 Procedural Trajectories (historical copy; the canonical scenes now live in
+# bench/scenes.hpp and Sources/fcd-bench/SuiteScenes.swift — prefer --frames for Suite v3 runs)
 # =========================================================================
 
 def make_two_layer_cloth(grid_n: int, size: float = 0.6, gap: float = 0.0045):
