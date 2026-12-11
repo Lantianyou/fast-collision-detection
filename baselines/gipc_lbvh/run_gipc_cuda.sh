@@ -33,8 +33,11 @@ nvcc -O3 -std=c++17 -arch="$ARCH" \
     -I"$GIPC_DIR/GPU_IPC" \
     -I"$EIGEN_INC" \
     "$ROOT_DIR/baselines/gipc_lbvh/bench_gipc_lbvh.cu" \
+    "$ROOT_DIR/core/src/collision_mesh.cpp" \
     "$GIPC_DIR/GPU_IPC/mlbvh.cu" \
     "$GIPC_DIR/GPU_IPC/cuda_cub_wrappers.cu" \
     -o /tmp/bench_gipc_lbvh
 
-/tmp/bench_gipc_lbvh
+# Extra arguments are forwarded: `--pairs-out <path>` writes an FCD-PR01 stream for
+# `fcd-bench-cuda --score-pairs`, `--pair-capacity <n>` overrides upstream's buffer sizing.
+/tmp/bench_gipc_lbvh "$@"
