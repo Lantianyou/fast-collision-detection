@@ -786,7 +786,11 @@ __device__ __forceinline__ bool evalFaceCand(
 
 // ---------- Kernel 2: Adjacent 4-Lane Sub-Warp Cooperative VT Propagation ----------
 template <int kAdj, bool kAlwaysHash, bool kFastMode>
-__global__ void __launch_bounds__(128) st_prop_vt_kernel(
+// K=8 holds 8 (id, dist) slots per thread, so ptxas otherwise settles at 80 registers = 6 blocks/SM.
+// Asking for 7 resident blocks caps it at 72 registers (the K=4 footprint) and costs a few bytes of
+// spill in the kAdj=2 instantiations, which measures faster on GB10 (sm_121) for both hash and fast.
+// The K=4 build keeps the unconstrained `0`, so the default build is unchanged.
+__global__ void __launch_bounds__(128, (FCD_ST_KNN_SLOTS == 8) ? 7 : 0) st_prop_vt_kernel(
     StCudaParams u,
     const float* __restrict__ pos,
     const StFaceGeo* __restrict__ faceGeo,
@@ -1289,9 +1293,12 @@ __device__ __forceinline__ bool matchesVtRow(const uint32_t* row, uint32_t f) {
 
 // ---------- Kernel 3: Adjacent 4-Lane Sub-Warp Cooperative EE Propagation (Short Edges Only) ----------
 // Non-fast mode (!kFastMode) runs the crowded-bucket wide scan (4b) and asks for 7 resident blocks
-// (28 warps/SM, the same as without the scan); kFastMode = true compiles it out with 0 min blocks.
+// (28 warps/SM, the same as without the scan); kFastMode = true compiles it out with 0 min blocks at
+// K=4. K=8 asks for 7 blocks in both modes: its 8 (id, dist) slots otherwise push ptxas to 89-96
+// registers (5 blocks/SM), and capping at 72 measures faster on GB10 despite a few spill bytes.
 template <int kAdj, bool kAlwaysHash, bool kFastMode>
-__global__ void __launch_bounds__(128, (!kFastMode && FCD_ST_KNN_SLOTS == 4) ? 7 : 0) st_prop_ee_kernel(
+__global__ void __launch_bounds__(128, (FCD_ST_KNN_SLOTS == 8) ? 7
+                                                        : ((!kFastMode) ? 7 : 0)) st_prop_ee_kernel(
     StCudaParams u,
     const StEdgeGeo* __restrict__ edgeGeo,
     const uint32_t* __restrict__ edgeAdj8,
